@@ -31,15 +31,21 @@ describe("Example usage patterns", () => {
 	let mockBrowser: any;
 	let mockPage: any;
 	let mockClient: any;
+	let mockElementHandle: any;
 
 	beforeEach(() => {
 		jest.clearAllMocks();
+
+		mockElementHandle = {
+			evaluate: jest.fn().mockResolvedValue("HeroSection"),
+			screenshot: jest.fn(),
+		};
 
 		mockPage = {
 			setViewport: jest.fn(),
 			goto: jest.fn(),
 			waitForSelector: jest.fn().mockResolvedValue(true),
-			$$: jest.fn().mockResolvedValue([]),
+			$$: jest.fn().mockResolvedValue([mockElementHandle]),
 			screenshot: jest.fn(),
 		};
 
@@ -72,6 +78,7 @@ describe("Example usage patterns", () => {
 				token: "test-token",
 				previewUrl: "http://localhost:3000",
 				skipConfirmation: true,
+				captureAll: true,
 			});
 
 			expect(result).toBeTruthy();
@@ -80,6 +87,20 @@ describe("Example usage patterns", () => {
 				"http://localhost:3000/",
 				expect.any(Object),
 			);
+		});
+
+		it("should work with specific block name", async () => {
+			const result = await generateScreenshots({
+				projectId: "test-project",
+				dataset: "production",
+				token: "test-token",
+				previewUrl: "http://localhost:3000",
+				blockName: "HeroSection",
+				skipConfirmation: true,
+			});
+
+			expect(result).toBeTruthy();
+			expect(mockElementHandle.screenshot).toHaveBeenCalled();
 		});
 	});
 
@@ -168,6 +189,7 @@ describe("Example usage patterns", () => {
 	describe("Error handling", () => {
 		it("should return null when page has no blocks", async () => {
 			mockClient.fetch.mockResolvedValue([]);
+			mockPage.$$.mockResolvedValue([]);
 
 			const result = await generateScreenshots({
 				projectId: "test-project",
@@ -176,6 +198,7 @@ describe("Example usage patterns", () => {
 				previewUrl: "http://localhost:3000",
 				pageSlug: "/might-not-exist",
 				skipConfirmation: true,
+				captureAll: true,
 			});
 
 			expect(result).toBeNull();
@@ -202,6 +225,7 @@ describe("Example usage patterns", () => {
 				token: "test-token",
 				previewUrl: "http://localhost:3000",
 				skipConfirmation: true,
+				captureAll: true,
 				verbose: true,
 			});
 
@@ -257,6 +281,7 @@ describe("Example usage patterns", () => {
 					process.env.SANITY_STUDIO_PRESENTATION_URL ||
 					"http://localhost:3000",
 				skipConfirmation: true,
+				captureAll: true,
 			};
 
 			const result = await generateScreenshots(config);
