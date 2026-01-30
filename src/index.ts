@@ -16,6 +16,9 @@ export interface ScreenshotConfig {
   pageSlug?: string;
   outputDir?: string;
 
+  blockName?: string;
+  captureAll?: boolean;
+
   viewportWidth?: number;
   viewportHeight?: number;
 
@@ -199,7 +202,8 @@ async function captureBlockPreviewScreenshots(
   page: Page,
   outputDir: string,
   quality: number,
-  logger: Logger
+  logger: Logger,
+  targetBlockName?: string
 ): Promise<string[]> {
   const blockHandles = await page.$$(BLOCK_SELECTORS.element);
   logger.info(`Found ${blockHandles.length} block elements on page`);
@@ -215,15 +219,50 @@ async function captureBlockPreviewScreenshots(
 
     if (!blockType) continue;
 
-    const isFirstOfType = !seenTypes.has(blockType);
-    if (isFirstOfType) {
-      seenTypes.add(blockType);
-      blockInfos.push({ type: blockType, handle, isFirstOfType });
+    // If targeting a specific block, check if it matches
+    if (targetBlockName) {
+      const normalizedTarget = targetBlockName.toLowerCase();
+      const normalizedType = blockType.toLowerCase();
+
+      // Match by exact name or kebab-case/camelCase variations
+      if (
+        normalizedType === normalizedTarget ||
+        normalizedType.replace(/-/g, "") === normalizedTarget.replace(/-/g, "") ||
+        convertToKebabCase(blockType) === convertToKebabCase(targetBlockName)
+      ) {
+        blockInfos.push({ type: blockType, handle, isFirstOfType: true });
+        break; // Found the target block, stop searching
+      }
+    } else {
+      // Capture all unique blocks
+      const isFirstOfType = !seenTypes.has(blockType);
+      if (isFirstOfType) {
+        seenTypes.add(blockType);
+        blockInfos.push({ type: blockType, handle, isFirstOfType });
+      }
     }
   }
 
+  // If targeting a specific block and not found
+  if (targetBlockName && blockInfos.length === 0) {
+    const availableTypes = new Set<string>();
+    for (const handle of blockHandles) {
+      const blockType = await handle.evaluate(
+        (node, attributeName) => node.getAttribute(attributeName),
+        BLOCK_SELECTORS.typeAttribute
+      );
+      if (blockType) availableTypes.add(blockType);
+    }
+
+    logger.error(`Block "${targetBlockName}" not found on page`);
+    if (availableTypes.size > 0) {
+      logger.info(`Available blocks: ${Array.from(availableTypes).join(", ")}`);
+    }
+    return [];
+  }
+
   logger.info(
-    `Capturing preview for ${blockInfos.length} unique block types...`
+    `Capturing preview for ${blockInfos.length} ${targetBlockName ? "block" : "unique block types"}...`
   );
   const screenshotPaths: string[] = [];
 
@@ -273,21 +312,27 @@ async function capturePageScreenshots(
       return null;
     }
 
-    const fullPagePath = join(
-      outputDir,
-      generateScreenshotFilename(pageSlug, "fullpage")
-    );
-    logger.info(`Capturing full page screenshot: ${fullPagePath}`);
-    await page.screenshot({
-      path: fullPagePath,
-      fullPage: true,
-    });
+    let fullPagePath = "";
+
+    // Only capture full page screenshot when capturing all blocks
+    if (config.captureAll) {
+      fullPagePath = join(
+        outputDir,
+        generateScreenshotFilename(pageSlug, "fullpage")
+      );
+      logger.info(`Capturing full page screenshot: ${fullPagePath}`);
+      await page.screenshot({
+        path: fullPagePath,
+        fullPage: true,
+      });
+    }
 
     const blockPreviewPaths = await captureBlockPreviewScreenshots(
       page,
       outputDir,
       quality,
-      logger
+      logger,
+      config.blockName
     );
 
     // Get block types from the paths
@@ -315,7 +360,11 @@ export async function generateScreenshots(
   const outputDir = config.outputDir || DEFAULT_CONFIG.outputDir;
   const pageSlug = config.pageSlug || DEFAULT_CONFIG.pageSlug;
 
-  logger.info(`Starting screenshot capture for page: ${pageSlug}`);
+  if (config.blockName) {
+    logger.info(`Searching for block "${config.blockName}" on page: ${pageSlug}`);
+  } else {
+    logger.info(`Starting screenshot capture for all blocks on page: ${pageSlug}`);
+  }
 
   // Validate configuration
   if (!config.projectId || !config.dataset || !config.token) {
@@ -348,12 +397,36 @@ export async function generateScreenshots(
     return null;
   }
 
+  // If targeting a specific block, validate it exists in Sanity
+  if (config.blockName) {
+    const normalizedTarget = config.blockName.toLowerCase();
+    const matchingBlock = blockTypes.find((type) => {
+      const normalizedType = type.toLowerCase();
+      return (
+        normalizedType === normalizedTarget ||
+        normalizedType.replace(/-/g, "") === normalizedTarget.replace(/-/g, "") ||
+        convertToKebabCase(type) === convertToKebabCase(config.blockName!)
+      );
+    });
+
+    if (!matchingBlock) {
+      logger.error(`Block "${config.blockName}" not found in Sanity page data`);
+      logger.info(`Available blocks on this page: ${blockTypes.join(", ")}`);
+      return null;
+    }
+
+    logger.info(`Found matching block: ${matchingBlock}`);
+  }
+
   // Ensure output directory exists
   ensureDirectory(outputDir, logger);
 
+  // Determine which blocks to check for existing files
+  const blocksToCheck = config.blockName ? [config.blockName] : blockTypes;
+
   // Check for existing files
   const shouldProceed = await checkExistingFilesAndPrompt(
-    blockTypes,
+    blocksToCheck,
     outputDir,
     config.skipConfirmation || false,
     logger
@@ -367,7 +440,7 @@ export async function generateScreenshots(
   // Capture screenshots
   const result = await capturePageScreenshots(config, logger);
 
-  if (!result) {
+  if (!result || result.blockPreviewPaths.length === 0) {
     logger.warn(
       "Screenshot capture completed with no blocks captured"
     );
@@ -376,9 +449,11 @@ export async function generateScreenshots(
 
   logger.success("\nScreenshot capture completed successfully");
   logger.info(`📍 Page slug: ${pageSlug}`);
-  logger.info(`📄 Full page: ${result.fullPagePath}`);
+  if (result.fullPagePath) {
+    logger.info(`📄 Full page: ${result.fullPagePath}`);
+  }
   logger.info(
-    `🎨 Block previews: ${result.blockPreviewPaths.length} files`
+    `🎨 Block previews: ${result.blockPreviewPaths.length} file(s)`
   );
   logger.info(`📁 Preview location: ${outputDir}/`);
 

@@ -4,20 +4,27 @@ import "dotenv/config.js";
 import { generateScreenshots, type ScreenshotConfig } from "./index";
 
 interface CLIArgs {
+  blockName?: string;
   pageSlug?: string;
   outputDir?: string;
   verbose?: boolean;
   skipConfirmation?: boolean;
+  all?: boolean;
   help?: boolean;
 }
 
 function parseArgs(args: string[]): CLIArgs {
   const parsed: CLIArgs = {};
+  const positionalArgs: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
 
     switch (arg) {
+      case "--block":
+      case "-b":
+        parsed.blockName = args[++i];
+        break;
       case "--page":
       case "-p":
         parsed.pageSlug = args[++i];
@@ -34,11 +41,26 @@ function parseArgs(args: string[]): CLIArgs {
       case "-y":
         parsed.skipConfirmation = true;
         break;
+      case "--all":
+      case "-a":
+        parsed.all = true;
+        break;
       case "--help":
       case "-h":
         parsed.help = true;
         break;
+      default:
+        // Collect positional arguments (not starting with -)
+        if (!arg.startsWith("-")) {
+          positionalArgs.push(arg);
+        }
+        break;
     }
+  }
+
+  // First positional argument is the block name (if not using --block flag)
+  if (positionalArgs.length > 0 && !parsed.blockName) {
+    parsed.blockName = positionalArgs[0];
   }
 
   return parsed;
@@ -48,14 +70,19 @@ function printHelp(): void {
   console.log(`
 Sanity Pagebuilder Screenshot Generator
 
-Usage: sanity-screenshots [options]
+Usage: sanity-screenshots [block-name] [options]
+
+Arguments:
+  block-name              Name of the block to capture (e.g., "hero", "contentSection")
 
 Options:
+  -b, --block <name>      Block name to capture (alternative to positional argument)
+  -a, --all               Capture all blocks on the page
   -p, --page <slug>       Page slug to capture (default: "/")
   -o, --output <dir>      Output directory (default: "static/thumbnails")
-  -v, --verbose          Enable verbose logging
-  -y, --yes              Skip confirmation prompts
-  -h, --help             Show this help message
+  -v, --verbose           Enable verbose logging
+  -y, --yes               Skip confirmation prompts
+  -h, --help              Show this help message
 
 Environment Variables (required):
   SANITY_STUDIO_PROJECT_ID          Your Sanity project ID
@@ -64,17 +91,18 @@ Environment Variables (required):
   SANITY_STUDIO_PRESENTATION_URL    URL where your site is running
 
 Examples:
-  # Generate screenshots for homepage
-  sanity-screenshots
+  # Capture a specific block by name
+  sanity-screenshots hero
+  sanity-screenshots --block hero
 
-  # Generate for specific page
-  sanity-screenshots --page /about
+  # Capture all blocks on homepage
+  sanity-screenshots --all
 
-  # Custom output directory with verbose logging
-  sanity-screenshots -o ./thumbnails -v
+  # Capture specific block from a specific page
+  sanity-screenshots hero --page /about
 
-  # Skip confirmation prompts
-  sanity-screenshots -y
+  # Capture all blocks with custom output directory
+  sanity-screenshots --all -o ./thumbnails -v
 `);
 }
 
@@ -118,11 +146,23 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
+  // Validate: either block name or --all flag must be provided
+  if (!args.blockName && !args.all) {
+    console.error("❌ Error: Please specify a block name or use --all flag\n");
+    console.error("Usage:");
+    console.error("  sanity-screenshots <block-name>    Capture a specific block");
+    console.error("  sanity-screenshots --all           Capture all blocks\n");
+    console.error("Run 'sanity-screenshots --help' for more information.");
+    process.exit(1);
+  }
+
   try {
     const envConfig = validateEnvironment();
 
     const config: ScreenshotConfig = {
       ...envConfig,
+      blockName: args.blockName,
+      captureAll: args.all,
       pageSlug: args.pageSlug,
       outputDir: args.outputDir,
       verbose: args.verbose,

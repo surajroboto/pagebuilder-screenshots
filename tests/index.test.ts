@@ -95,12 +95,14 @@ describe("generateScreenshots", () => {
 		fs.mkdirSync = jest.fn();
 	});
 
-	const createValidConfig = (): ScreenshotConfig => ({
+	const createValidConfig = (overrides?: Partial<ScreenshotConfig>): ScreenshotConfig => ({
 		projectId: "test-project",
 		dataset: "test-dataset",
 		token: "test-token",
 		previewUrl: "http://localhost:3000",
 		skipConfirmation: true,
+		captureAll: true,
+		...overrides,
 	});
 
 	describe("configuration validation", () => {
@@ -291,10 +293,82 @@ describe("generateScreenshots", () => {
 		});
 	});
 
+	describe("specific block capture", () => {
+		it("should capture only the specified block by name", async () => {
+			mockClient.fetch.mockResolvedValue(["HeroSection", "TextBlock", "ImageGallery"]);
+
+			const mockHero = {
+				evaluate: jest.fn().mockResolvedValue("HeroSection"),
+				screenshot: jest.fn(),
+			};
+			const mockText = {
+				evaluate: jest.fn().mockResolvedValue("TextBlock"),
+				screenshot: jest.fn(),
+			};
+
+			mockPage.$$.mockResolvedValue([mockHero, mockText]);
+			mockPage.waitForSelector.mockResolvedValue(true);
+
+			const config = createValidConfig({ blockName: "HeroSection", captureAll: false });
+			const result = await generateScreenshots(config);
+
+			expect(result).not.toBeNull();
+			expect(mockHero.screenshot).toHaveBeenCalled();
+			expect(mockText.screenshot).not.toHaveBeenCalled();
+		});
+
+		it("should return null when specified block not found in Sanity", async () => {
+			mockClient.fetch.mockResolvedValue(["TextBlock", "ImageGallery"]);
+
+			const config = createValidConfig({ blockName: "HeroSection", captureAll: false });
+			const result = await generateScreenshots(config);
+
+			expect(result).toBeNull();
+		});
+
+		it("should match block names case-insensitively", async () => {
+			mockClient.fetch.mockResolvedValue(["HeroSection"]);
+
+			const mockHero = {
+				evaluate: jest.fn().mockResolvedValue("HeroSection"),
+				screenshot: jest.fn(),
+			};
+
+			mockPage.$$.mockResolvedValue([mockHero]);
+			mockPage.waitForSelector.mockResolvedValue(true);
+
+			const config = createValidConfig({ blockName: "herosection", captureAll: false });
+			const result = await generateScreenshots(config);
+
+			expect(result).not.toBeNull();
+			expect(mockHero.screenshot).toHaveBeenCalled();
+		});
+
+		it("should not capture full page screenshot when targeting specific block", async () => {
+			mockClient.fetch.mockResolvedValue(["HeroSection"]);
+
+			const mockHero = {
+				evaluate: jest.fn().mockResolvedValue("HeroSection"),
+				screenshot: jest.fn(),
+			};
+
+			mockPage.$$.mockResolvedValue([mockHero]);
+			mockPage.waitForSelector.mockResolvedValue(true);
+
+			const config = createValidConfig({ blockName: "HeroSection", captureAll: false });
+			await generateScreenshots(config);
+
+			expect(mockPage.screenshot).not.toHaveBeenCalled();
+			expect(mockHero.screenshot).toHaveBeenCalled();
+		});
+	});
+
 	describe("error handling", () => {
 		it("should close browser even if screenshot fails", async () => {
 			mockClient.fetch.mockResolvedValue(["HeroSection"]);
 			mockPage.waitForSelector.mockResolvedValue(true);
+			mockPage.$$.mockResolvedValue([mockElementHandle]);
+			mockElementHandle.evaluate.mockResolvedValue("HeroSection");
 			mockPage.screenshot.mockRejectedValue(new Error("Screenshot failed"));
 
 			const config = createValidConfig();
